@@ -5,7 +5,7 @@ import json
 
 from model.aviso_energetico import AvisoEnergetico
 from rutas import DATA_DIR
-
+from model.control_energetico import ControlEnergetico
 
 class AyuntamientoController:
     """Lee y procesa las consignas energéticas del Ayuntamiento."""
@@ -52,3 +52,38 @@ class AyuntamientoController:
             return None
 
         return avisos[-1]
+
+    
+    def aplicar_ultimo_aviso(self, control_energetico):
+        """
+        Lee el último aviso del Ayuntamiento y aplica
+        las restricciones a los dispositivos del bar.
+        """
+
+        aviso = self.obtener_ultimo_aviso()
+
+        # No hay restricciones pendientes
+        if aviso is None:
+            return None
+
+        # Aplicar restricciones de iluminación
+        control_energetico.controlar_iluminacion(
+            no_esencial=not aviso.apagar_iluminacion_no_esencial
+        )
+
+        # Aplicar restricciones de climatización
+        if aviso.limitar_climatizacion:
+            if aviso.temperatura_objetivo is not None:
+                control_energetico.controlar_climatizacion(
+                    encendida=True,
+                    temperatura=aviso.temperatura_objetivo
+                )
+        else:
+            # Recuperar la configuración habitual
+            control_energetico.controlar_climatizacion(
+                encendida=True,
+                temperatura=22.0
+            )
+
+        return control_energetico.obtener_estado()
+
