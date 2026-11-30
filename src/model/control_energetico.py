@@ -32,7 +32,9 @@ class ControlEnergetico:
             self.climatizacion_encendida = bool(encendida)
 
         if temperatura is not None:
-            if not isinstance(temperatura, (int, float)):
+            if isinstance(temperatura, bool) or not isinstance(
+                temperatura, (int, float)
+            ):
                 raise ValueError("La temperatura debe ser numérica.")
 
             self.temperatura_objetivo = float(temperatura)

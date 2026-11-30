@@ -19,11 +19,16 @@ class AvisoEnergetico:
         if not id_aviso:
             raise ValueError("El aviso debe tener un identificador.")
 
+        if not fecha or not isinstance(fecha, str):
+            raise ValueError("El aviso debe tener una fecha válida.")
+
         if nivel_restriccion not in self.NIVELES_VALIDOS:
             raise ValueError("Nivel de restricción no válido.")
 
         if temperatura_objetivo is not None:
-            if not isinstance(temperatura_objetivo, (int, float)):
+            if isinstance(temperatura_objetivo, bool) or not isinstance(
+                temperatura_objetivo, (int, float)
+            ):
                 raise ValueError("La temperatura objetivo debe ser numérica.")
 
         self.id_aviso = id_aviso
@@ -50,6 +55,9 @@ class AvisoEnergetico:
     @classmethod
     def from_dict(cls, datos):
         """Crea un aviso energético a partir de un diccionario."""
+        if not isinstance(datos, dict):
+            raise TypeError("Los datos del aviso deben ser un diccionario.")
+
         return cls(
             id_aviso=datos["id_aviso"],
             fecha=datos["fecha"],
