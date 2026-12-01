@@ -2,7 +2,7 @@ import sys
 from pathlib import Path
 from PyQt6 import QtWidgets, uic
 
-# Carpeta de las vistas: funciona estando main.py en src/ o en la raíz del proyecto.
+
 BASE = Path(__file__).resolve().parent
 VISTAS = BASE / "view" if (BASE / "view").exists() else BASE / "src" / "view"
 
