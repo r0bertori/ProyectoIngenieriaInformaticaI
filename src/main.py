@@ -4,7 +4,7 @@ from PyQt6 import QtWidgets, uic
 
 # Carpeta de las vistas: funciona estando main.py en src/ o en la raíz del proyecto.
 BASE = Path(__file__).resolve().parent
-VISTAS = BASE / "views" if (BASE / "views").exists() else BASE / "src" / "views"
+VISTAS = BASE / "view" if (BASE / "view").exists() else BASE / "src" / "view"
 
 # Pantallas de la demo (usuario escrito en el login -> pantalla que se abre)
 PANTALLAS = ("admin", "gerente", "analista", "emergencias")
