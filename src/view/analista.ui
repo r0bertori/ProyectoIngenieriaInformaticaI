@@ -273,23 +273,18 @@
        </layout>
       </item>
       <item>
-       <spacer name="espaciadorContenido">
-        <property name="orientation">
-         <enum>Qt::Vertical</enum>
+       <widget class="QLabel" name="lblContenedoresTitulo">
+        <property name="text">
+         <string>Contenedores</string>
         </property>
-        <property name="sizeHint" stdset="0">
+       </widget>
+      </item>
+      <item>
+       <widget class="QTableWidget" name="tblContenedores">
+        <property name="minimumSize">
          <size>
-          <width>20</width>
-          <height>40</height>
+          <width>0</width>
+          <height>190</height>
          </size>
         </property>
-       </spacer>
-      </item>
-     </layout>
-    </widget>
-   </item>
-  </layout>
- </widget>
- <resources />
- <connections />
-</ui>
+        <property name
