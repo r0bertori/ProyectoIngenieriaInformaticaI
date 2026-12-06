@@ -1,0 +1,29 @@
+[
+  {
+    "sensor_id": "S02",
+    "fecha": "2026-12-06",
+    "hora": "18:23",
+    "tipo": "Humo",
+    "nivel": "Critica",
+    "valor": 1,
+    "mensaje": "Humo detectado en el local"
+  },
+  {
+    "sensor_id": "S02",
+    "fecha": "2026-12-06",
+    "hora": "18:23",
+    "tipo": "Humo",
+    "nivel": "Critica",
+    "valor": 1,
+    "mensaje": "Humo detectado en el local"
+  },
+  {
+    "sensor_id": "S02",
+    "fecha": "2026-12-06",
+    "hora": "18:23",
+    "tipo": "Humo",
+    "nivel": "Critica",
+    "valor": 1,
+    "mensaje": "Humo detectado en el local"
+  }
+]

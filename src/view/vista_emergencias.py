@@ -1,6 +1,7 @@
 """Vista de Emergencias (PyQt). Autor: Peihao | Historia: [Vista - Emergencias]"""
+
 from PyQt6 import uic
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QBrush, QColor
 from PyQt6.QtWidgets import QMessageBox, QTableWidgetItem, QWidget
 
@@ -12,13 +13,18 @@ COLOR_ATENDIDO = QColor(63, 182, 139)
 
 
 class VentanaEmergencias(QWidget):
-    def __init__(self, controlador):
+    def __init__(self, controlador, intervalo_ms=2000):
         super().__init__()
         uic.loadUi(str(VIEWS_DIR / "emergencias.ui"), self)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.controlador = controlador
         self.btnAtender.clicked.connect(self._atender)
         self.actualizar()
+
+        if intervalo_ms and intervalo_ms > 0:
+            self._timer = QTimer(self)
+            self._timer.timeout.connect(self.actualizar)
+            self._timer.start(intervalo_ms)
 
     def set_usuario(self, nombre, rol):
         self.lblNombreUsuario.setText(nombre)

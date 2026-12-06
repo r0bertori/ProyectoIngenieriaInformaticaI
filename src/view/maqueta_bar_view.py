@@ -943,8 +943,10 @@ class MaquetaBarWidget(QWidget):
 class VentanaMaquetaBar(QWidget):
     """Ventana completa con el plano 2.5D isométrico y controles interactivos."""
 
-    def __init__(self, control_energetico=None):
+    def __init__(self, control_energetico=None, sistema=None):
         super().__init__()
+        self.sistema = sistema
+        ctrl = sistema.control_energetico if sistema is not None else control_energetico
         self.setWindowTitle("El Bar de Moe · Maqueta Hexagonal 2.5D Interactiva")
         self.resize(1240, 720)
 
@@ -953,7 +955,7 @@ class VentanaMaquetaBar(QWidget):
         layout_raiz.setSpacing(14)
 
         # Lienzo 2.5D principal
-        self.maqueta = MaquetaBarWidget(control_energetico=control_energetico)
+        self.maqueta = MaquetaBarWidget(control_energetico=ctrl)
         self.maqueta.on_seleccion_cambiada = self._actualizar_ficha
         self.maqueta.on_angulo_cambiado = self._sincronizar_rotacion
         layout_raiz.addWidget(self.maqueta, stretch=1)
@@ -1058,6 +1060,42 @@ class VentanaMaquetaBar(QWidget):
 
         v_panel.addWidget(ficha, stretch=1)
         layout_raiz.addWidget(panel)
+
+        if self.sistema is not None:
+            self._sync_timer = QTimer(self)
+            self._sync_timer.timeout.connect(self.sincronizar_con_sistema)
+            self._sync_timer.start(1500)
+            self.sincronizar_con_sistema()
+
+    def sincronizar_con_sistema(self):
+        """Refleja en la maqueta 2.5D los valores en vivo de SistemaBar."""
+        if self.sistema is None:
+            return
+        lectura_s01 = self.sistema.ultimas_lecturas.get("S01")
+        if lectura_s01 is not None:
+            aforo = int(lectura_s01["valor"])
+            self.maqueta.set_aforo(aforo)
+            self.sldAforo.blockSignals(True)
+            self.sldAforo.setValue(min(aforo, self.sldAforo.maximum()))
+            self.sldAforo.blockSignals(False)
+            self.lblAforo.setText(f"Aforo simulado (S01): {aforo} / {self.maqueta.aforo_maximo}")
+
+        abierta = self.sistema.terraza_abierta
+        self.maqueta.set_terraza_abierta(abierta)
+        self.btnTerraza.setText(f"Terraza (S05): {'Abierta' if abierta else 'Cerrada'}")
+
+        ultimo = (
+            self.sistema.ayuntamiento.obtener_ultimo_aviso()
+            if self.sistema.ayuntamiento.ruta_avisos.exists()
+            else None
+        )
+        if ultimo is not None:
+            self.maqueta.nivel_aviso = ultimo.nivel_restriccion
+            idx = self.cmbAviso.findData(ultimo.nivel_restriccion)
+            if idx >= 0:
+                self.cmbAviso.blockSignals(True)
+                self.cmbAviso.setCurrentIndex(idx)
+                self.cmbAviso.blockSignals(False)
 
     def _cambiar_aviso(self):
         nivel = self.cmbAviso.currentData()
