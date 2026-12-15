@@ -1,4 +1,8 @@
-"""Representación visual 2.5D isométrica e interactiva de la maqueta hexagonal del bar.
+"""Representación visual 2.5D isométrica e interactiva de la calle del bar.
+
+La maqueta física es un hexágono que representa una calle: una acera con dos edificios
+de relleno, la carretera en medio y otra acera con dos bares de relleno y el Bar de Moe
+(un local cuadrado con todos los sensores S01-S11).
 
 Autor: Roberto | Historia: [Maqueta Visual 2.5D - El Bar de Moe]
 Ejecución directa: python src/view/maqueta_bar_view.py
@@ -45,13 +49,37 @@ from rutas import QSS_PATH
 
 # Metadatos descriptivos para el tooltip al pasar el ratón por cada elemento.
 ELEMENTOS_MAQUETA = {
-    "estructura_hexagonal": {
-        "nombre": "Estructura Hexagonal del Bar",
-        "tipo": "Maqueta física · 6 módulos",
+    "maqueta_calle": {
+        "nombre": "Maqueta Hexagonal de la Calle",
+        "tipo": "Maqueta física · calle con 2 aceras y carretera",
         "resumen": (
-            "Recinto principal en forma de hexágono regular. Organiza las zonas "
-            "del local (barra, mesas, máquinas y accesos) con frontal rebajado "
-            "para inspeccionar el interior."
+            "Base hexagonal de la maqueta. Representa la calle donde está el bar: "
+            "una acera con dos edificios, la carretera en medio y la otra acera "
+            "con dos bares vecinos y el Bar de Moe."
+        ),
+    },
+    "estructura_bar": {
+        "nombre": "Estructura del Bar de Moe",
+        "tipo": "Local cuadrado · barra, mesas, máquinas y accesos",
+        "resumen": (
+            "Planta cuadrada del bar. Organiza las zonas del local (barra, mesas, "
+            "máquinas y accesos) con frontal rebajado para inspeccionar el interior."
+        ),
+    },
+    "edificio_relleno": {
+        "nombre": "Edificio Residencial (relleno)",
+        "tipo": "Elemento decorativo · sin sensores",
+        "resumen": (
+            "Edificio de viviendas que completa la acera de enfrente. No forma "
+            "parte del sistema: solo da contexto urbano a la maqueta."
+        ),
+    },
+    "bar_relleno": {
+        "nombre": "Bar vecino (relleno)",
+        "tipo": "Elemento decorativo · sin sensores",
+        "resumen": (
+            "Local de hostelería de la misma acera que el Bar de Moe. No tiene "
+            "sensores: solo da contexto urbano a la maqueta."
         ),
     },
     "entrada_aforo": {
@@ -153,6 +181,40 @@ ELEMENTOS_MAQUETA = {
 }
 
 
+# ---- Geometría de la calle (unidades del modelo) ----
+# La carretera corre a lo largo del eje Y. La acera del Bar de Moe queda a la izquierda
+# (x < 0) y la de los edificios a la derecha. Todo debe caber dentro del hexágono.
+RADIO_CALLE = 12.5        # hexágono de la calle (suelo)
+RADIO_PLINTO = 13.1       # base física de la maqueta, algo mayor que la calle
+RADIO_EDIFICIOS = 11.7    # límite interior para que los edificios no se salgan del suelo
+
+SEMILADO_BAR = 4.1        # semilado del suelo cuadrado del bar (en coordenadas locales)
+K_BAR = 0.9               # escala del bar respecto a la calle (los vecinos son más pequeños)
+BAR_X, BAR_Y = -6.4, 2.5  # posición del centro del bar en la calle
+
+MARCO_MUNDO = (0.0, 0.0, 1.0)         # (origen x, origen y, escala)
+MARCO_BAR = (BAR_X, BAR_Y, K_BAR)     # el bar se dibuja en coordenadas locales propias
+
+ACERA_IZQ = (BAR_X + K_BAR * SEMILADO_BAR, -0.5)   # (x0, x1), junto al Bar de Moe
+CARRETERA = (-0.5, 2.7)
+ACERA_DER = (2.7, 3.8)
+CARRETERA_EJE_X = (CARRETERA[0] + CARRETERA[1]) * 0.5
+
+# Relleno urbano: rect = (x0, x1, y0, y1). Se recorta contra el hexágono al dibujar.
+EDIFICIOS_RELLENO = (
+    {"id": "edificio_relleno", "nombre": "Edificio Resi 1", "estilo": "residencial",
+     "rect": (4.2, 9.9, -8.8, -1.4), "altura": 2.5, "color": "#46567B"},
+    {"id": "edificio_relleno", "nombre": "Edificio Resi 2", "estilo": "residencial",
+     "rect": (4.2, 9.9, -0.4, 7.0), "altura": 2.1, "color": "#4F5F85"},
+    {"id": "bar_relleno", "nombre": "Bar Default", "estilo": "bar",
+     "rect": (-9.7, ACERA_IZQ[0], -5.5, -2.5), "altura": 1.35, "color": "#3C4E78",
+     "toldo": "#4e78b9"},
+    {"id": "bar_relleno", "nombre": "Bar Restaurante", "estilo": "bar",
+     "rect": (-9.7, ACERA_IZQ[0], -9.0, -6.1), "altura": 1.35, "color": "#4A4A72",
+     "toldo": "#3FB68B"},
+)
+
+
 class MaquetaBarWidget(QWidget):
     """Lienzo 2.5D isométrico con detección de hover y estado en tiempo real."""
 
@@ -167,6 +229,10 @@ class MaquetaBarWidget(QWidget):
         self.aforo_actual = 28
         self.aforo_maximo = 60
         self.mostrar_etiquetas = True
+        # Vista: calle completa o enfocada en el Bar de Moe, con zoom con la rueda del ratón.
+        self.enfocar_bar = False
+        self.zoom = 1.0
+        self._marco = MARCO_MUNDO
 
         # Ángulo de cámara en grados para rotar la maqueta libremente.
         self.angulo_camara = 24.0
@@ -186,6 +252,7 @@ class MaquetaBarWidget(QWidget):
 
         self.on_seleccion_cambiada = None
         self.on_angulo_cambiado = None
+        self.on_zoom_cambiado = None
 
     def _avanzar_animacion(self):
         self._fase_anim = (self._fase_anim + 0.14) % (2.0 * math.pi)
@@ -239,6 +306,19 @@ class MaquetaBarWidget(QWidget):
         self.mostrar_etiquetas = bool(visible)
         self.update()
 
+    def set_enfocar_bar(self, enfocar):
+        self.enfocar_bar = bool(enfocar)
+        self.update()
+
+    def set_zoom(self, zoom):
+        self.zoom = max(0.7, min(3.2, float(zoom)))
+        self.update()
+
+    def restablecer_vista(self):
+        self.enfocar_bar = False
+        self.zoom = 1.0
+        self.set_angulo_camara(24.0)
+
     def elemento_activo(self):
         return self._hover_id or self._fijado_id
 
@@ -271,12 +351,17 @@ class MaquetaBarWidget(QWidget):
             if est["climatizacion"]["encendida"]:
                 kw += 1.4 if est["climatizacion"]["temperatura_objetivo"] <= 22.0 else 0.9
             return f"Potencia estimada S07: {kw:.1f} kW (nivel {self.nivel_aviso})"
-        if elem_id == "estructura_hexagonal":
+        if elem_id in ("maqueta_calle", "estructura_bar"):
             return f"Consigna activa: {self.nivel_aviso.upper()} · Rotación {self.angulo_camara:.0f}°"
+        if elem_id in ("edificio_relleno", "bar_relleno"):
+            return "Estado: Decorativo (sin sensores)"
         return "Estado: Operativo en simulación"
 
     # ---- Proyección 3D -> 2D isométrica ----
     def _proyectar(self, x, y, z, cx, cy, escala):
+        # El marco activo coloca y escala un grupo de objetos (p. ej. el bar dentro de la calle).
+        ox, oy, k = self._marco
+        x, y, z = ox + k * x, oy + k * y, k * z
         rad = math.radians(self.angulo_camara)
         cos_a, sin_a = math.cos(rad), math.sin(rad)
         xr = x * cos_a - y * sin_a
@@ -382,16 +467,77 @@ class MaquetaBarWidget(QWidget):
             pts.append((radio * math.cos(ang), radio * math.sin(ang)))
         return pts
 
+    @staticmethod
+    def _recortar_poligono(poligono, recorte):
+        """Recorta un polígono (antihorario) contra otro convexo (Sutherland-Hodgman)."""
+        def interseccion(p, q, a, b):
+            x1, y1, x2, y2 = p[0], p[1], q[0], q[1]
+            x3, y3, x4, y4 = a[0], a[1], b[0], b[1]
+            den = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4)
+            if abs(den) < 1e-12:
+                return q
+            t = ((x1 - x3) * (y3 - y4) - (y1 - y3) * (x3 - x4)) / den
+            return (x1 + t * (x2 - x1), y1 + t * (y2 - y1))
+
+        salida = list(poligono)
+        for i in range(len(recorte)):
+            a, b = recorte[i], recorte[(i + 1) % len(recorte)]
+
+            def dentro(p):
+                return (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) >= -1e-9
+
+            entrada, salida = salida, []
+            if not entrada:
+                break
+            previo = entrada[-1]
+            for actual in entrada:
+                if dentro(actual):
+                    if not dentro(previo):
+                        salida.append(interseccion(previo, actual, a, b))
+                    salida.append(actual)
+                elif dentro(previo):
+                    salida.append(interseccion(previo, actual, a, b))
+                previo = actual
+        # Elimina vértices repetidos que dejarían aristas de longitud cero.
+        limpio = []
+        for p in salida:
+            if not limpio or math.hypot(p[0] - limpio[-1][0], p[1] - limpio[-1][1]) > 1e-6:
+                limpio.append(p)
+        if len(limpio) > 1 and math.hypot(limpio[0][0] - limpio[-1][0], limpio[0][1] - limpio[-1][1]) <= 1e-6:
+            limpio.pop()
+        return limpio
+
+    @staticmethod
+    def _rect_2d(x0, x1, y0, y1):
+        return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+
     # ---- Dibujado completo de la escena 2.5D ----
+    def _escala_vista(self, w, h):
+        if self.enfocar_bar:
+            base = min(w, h) * 0.062
+        else:
+            # Encaja toda la calle hexagonal en el lienzo (constante al rotar la cámara).
+            base = min(w / 32.4, h / 21.5)
+        return base * self.zoom
+
+    def _centro_pantalla(self, w, h, escala):
+        """Devuelve la posición en pantalla del origen del mundo para centrar la vista."""
+        fx, fy = (BAR_X + 0.9, BAR_Y) if self.enfocar_bar else (0.0, 0.0)
+        previo, self._marco = self._marco, MARCO_MUNDO
+        p = self._proyectar(fx, fy, 0.0, 0.0, 0.0, escala)
+        self._marco = previo
+        return w * 0.5 - p.x(), h * 0.57 - p.y()
+
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
         w, h = self.width(), self.height()
-        cx, cy = w * 0.50, h * 0.57
-        escala = min(w, h) * 0.068
+        escala = self._escala_vista(w, h)
+        cx, cy = self._centro_pantalla(w, h, escala)
 
         self._hitboxes = []
+        self._marco = MARCO_MUNDO
         activo = self.elemento_activo()
         est = self.control.obtener_estado()
         luz_no_esencial = est["iluminacion"]["no_esencial"]
@@ -402,95 +548,301 @@ class MaquetaBarWidget(QWidget):
         painter.fillRect(self.rect(), QColor("#0B1426"))
         self._dibujar_rejilla_fondo(painter, cx, cy, escala)
 
-        # 1. Plinto hexagonal de la maqueta física
-        plinto = self._hexagono_2d(5.25, rot_deg=30.0)
-        self._dibujar_prisma(
-            painter, cx, cy, escala, plinto, -0.55, -0.10,
-            "#16233D", color_borde="#2B416C"
-        )
+        # 1. Maqueta hexagonal de la calle: base, aceras, carretera y marcas viales
+        self._dibujar_base_calle(painter, cx, cy, escala, activo)
 
-        # 2. Suelo hexagonal del bar (lado plano en x = ±3.98 para encajar la terraza)
-        suelo_hex = self._hexagono_2d(4.60, rot_deg=30.0)
-        self._dibujar_prisma(
-            painter, cx, cy, escala, suelo_hex, -0.10, 0.0,
-            "#1D2C4A",
-            color_borde="#365184",
-            elem_id="estructura_hexagonal",
-            resaltar=(activo == "estructura_hexagonal"),
-        )
-        self._dibujar_baldosas_hexagonales(painter, cx, cy, escala)
-
-        # 3. Terraza anexa adosada a la arista plana este (x >= 3.98)
-        self._dibujar_terraza(painter, cx, cy, escala, activo, luz_no_esencial)
-
-        # 4. Contenedor exterior S06 (en lateral noreste, separado de la terraza)
-        self._dibujar_contenedor_s06(painter, cx, cy, escala, activo)
-
-        # 5. Lista de objetos interiores ordenados por profundidad para solapamiento 2.5D real
-        objetos = []
-
-        # Paredes del hexágono (las traseras altas, las frontales rebajadas estilo maqueta)
-        for idx in range(6):
-            x1, y1 = suelo_hex[idx]
-            x2, y2 = suelo_hex[(idx + 1) % 6]
-            mx, my = (x1 + x2) * 0.5, (y1 + y2) * 0.5
-            rad = math.radians(self.angulo_camara)
-            prof = mx * math.cos(rad) - my * math.sin(rad) + (mx * math.sin(rad) + my * math.cos(rad))
-            es_trasera = prof < 0.15
-            objetos.append((prof - 0.05, lambda i=idx, t=es_trasera: self._dibujar_segmento_pared(
-                painter, cx, cy, escala, suelo_hex, i, t, activo
-            )))
-
-        # Mobiliario y equipos interiores
-        objetos.append((self._profundidad(-1.85, -1.65, 0.4),
-                        lambda: self._dibujar_barra(painter, cx, cy, escala, activo, luz_no_esencial)))
-        objetos.append((self._profundidad(-2.65, -2.55, 0.8),
-                        lambda: self._dibujar_boton_sos(painter, cx, cy, escala, activo)))
-        objetos.append((self._profundidad(-3.25, -0.65, 0.8),
-                        lambda: self._dibujar_cuadro_consumo(painter, cx, cy, escala, activo)))
-        objetos.append((self._profundidad(-0.20, -3.55, 0.9),
-                        lambda: self._dibujar_maquinas(painter, cx, cy, escala, activo, luz_no_esencial)))
-        objetos.append((self._profundidad(1.55, -2.90, 1.1),
-                        lambda: self._dibujar_climatizacion(painter, cx, cy, escala, activo, clima_on, temp_obj)))
-        objetos.append((self._profundidad(-0.45, 0.15, 0.3),
-                        lambda: self._dibujar_mesas(painter, cx, cy, escala, activo, luz_no_esencial)))
-        objetos.append((self._profundidad(-0.20, 3.65, 0.3),
-                        lambda: self._dibujar_entrada_aforo(painter, cx, cy, escala, activo)))
-        objetos.append((self._profundidad(0.10, -2.30, 1.5),
-                        lambda: self._dibujar_sensores_aire(painter, cx, cy, escala, activo)))
-        objetos.append((self._profundidad(-1.75, -1.25, 1.65),
-                        lambda: self._dibujar_iluminacion(painter, cx, cy, escala, activo, luz_no_esencial)))
-
-        objetos.sort(key=lambda item: item[0])
-        for _, fn_dibujar in objetos:
+        # 2. Bloques de la calle ordenados por profundidad (cada uno ocupa su propia parcela)
+        bloques = [(
+            self._profundidad(BAR_X + 0.9, BAR_Y),
+            lambda: self._dibujar_bar_de_moe(
+                painter, cx, cy, escala, activo, luz_no_esencial, clima_on, temp_obj
+            ),
+        )]
+        for edif in EDIFICIOS_RELLENO:
+            x0, x1, y0, y1 = edif["rect"]
+            bloques.append((
+                self._profundidad((x0 + x1) * 0.5, (y0 + y1) * 0.5),
+                lambda e=edif: self._dibujar_edificio_relleno(painter, cx, cy, escala, e, activo),
+            ))
+        bloques.sort(key=lambda item: item[0])
+        for _, fn_dibujar in bloques:
             fn_dibujar()
 
-        # 6. Etiqueta discreta superior y tooltip flotante sobre la maqueta
+        # 3. Rótulos de los locales (encima de todo para que se lean siempre)
+        for edif in EDIFICIOS_RELLENO:
+            x0, x1, y0, y1 = edif["rect"]
+            self._dibujar_etiqueta_3d(
+                painter, cx, cy, escala, (x0 + x1) * 0.5, (y0 + y1) * 0.5,
+                edif["altura"] + 0.55, edif["nombre"], forzar=True,
+            )
+        self._marco = MARCO_BAR
+        self._dibujar_etiqueta_3d(
+            painter, cx, cy, escala, 0.0, 0.0, 4.6, "Bar de Moe", forzar=True, destacada=True
+        )
+        self._marco = MARCO_MUNDO
+
+        # 4. Etiqueta discreta superior y tooltip flotante sobre la maqueta
         self._dibujar_cabecera_lienzo(painter, luz_no_esencial, clima_on, temp_obj)
         if self._hover_id:
             self._dibujar_tooltip(painter, self._hover_id)
 
+    def _dibujar_base_calle(self, painter, cx, cy, escala, activo):
+        """Plinto hexagonal, suelo, aceras, carretera y línea discontinua central."""
+        resaltar = activo == "maqueta_calle"
+        plinto = self._hexagono_2d(RADIO_PLINTO, rot_deg=30.0)
+        self._dibujar_prisma(
+            painter, cx, cy, escala, plinto, -0.55, -0.10,
+            "#16233D", color_borde="#2B416C"
+        )
+        suelo = self._hexagono_2d(RADIO_CALLE, rot_deg=30.0)
+        self._dibujar_prisma(
+            painter, cx, cy, escala, suelo, -0.10, 0.0,
+            "#1D2C4A", color_borde="#365184",
+            elem_id="maqueta_calle", resaltar=resaltar,
+        )
+
+        # Aceras y carretera: franjas a lo largo del eje Y recortadas por el hexágono.
+        limite_acera = self._hexagono_2d(RADIO_CALLE - 0.35, rot_deg=30.0)
+        limite_carretera = self._hexagono_2d(RADIO_CALLE - 0.15, rot_deg=30.0)
+        for x0, x1 in (ACERA_IZQ, ACERA_DER):
+            franja = self._recortar_poligono(self._rect_2d(x0, x1, -14.0, 14.0), limite_acera)
+            self._dibujar_prisma(
+                painter, cx, cy, escala, franja, 0.0, 0.07,
+                "#3E5280", color_borde="#5A74A8",
+                elem_id="maqueta_calle", resaltar=resaltar,
+            )
+        carretera = self._recortar_poligono(
+            self._rect_2d(CARRETERA[0], CARRETERA[1], -14.0, 14.0), limite_carretera
+        )
+        self._dibujar_prisma(
+            painter, cx, cy, escala, carretera, 0.0, 0.03,
+            "#0B1325", color_borde="#24365B",
+            elem_id="maqueta_calle", resaltar=resaltar,
+        )
+
+        # Línea central discontinua
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QBrush(QColor("#E8EDF5")))
+        y = -10.0
+        while y < 10.0:
+            poly = self._poligono(
+                [(CARRETERA_EJE_X - 0.07, y, 0.035), (CARRETERA_EJE_X + 0.07, y, 0.035),
+                 (CARRETERA_EJE_X + 0.07, y + 0.9, 0.035), (CARRETERA_EJE_X - 0.07, y + 0.9, 0.035)],
+                cx, cy, escala,
+            )
+            painter.drawPolygon(poly)
+            y += 1.8
+
+    def _dibujar_bar_de_moe(self, painter, cx, cy, escala, activo, luz_no_esencial, clima_on, temp_obj):
+        """Dibuja el Bar de Moe (planta cuadrada) en su parcela, con su terraza y su contenedor."""
+        previo, self._marco = self._marco, MARCO_BAR
+        try:
+            h = SEMILADO_BAR
+            # Suelo cuadrado del bar (antihorario) con rejilla de baldosas
+            suelo = [(-h, -h), (h, -h), (h, h), (-h, h)]
+            self._dibujar_prisma(
+                painter, cx, cy, escala, suelo, 0.0, 0.06,
+                "#243656", color_borde="#365184",
+                elem_id="estructura_bar",
+                resaltar=(activo == "estructura_bar"),
+            )
+            self._dibujar_baldosas(painter, cx, cy, escala)
+
+            # Lista de objetos ordenados por profundidad para solapamiento 2.5D real
+            objetos = []
+
+            # Paredes del cuadrado (las traseras altas, las frontales rebajadas estilo maqueta)
+            for idx in range(len(suelo)):
+                x1, y1 = suelo[idx]
+                x2, y2 = suelo[(idx + 1) % len(suelo)]
+                mx, my = (x1 + x2) * 0.5, (y1 + y2) * 0.5
+                rad = math.radians(self.angulo_camara)
+                prof = mx * math.cos(rad) - my * math.sin(rad) + (mx * math.sin(rad) + my * math.cos(rad))
+                es_trasera = prof < 0.15
+                objetos.append((prof - 0.05, lambda i=idx, t=es_trasera: self._dibujar_segmento_pared(
+                    painter, cx, cy, escala, suelo, i, t, activo
+                )))
+
+            # Terraza anexa (pared este, junto a la acera) y contenedor exterior S06
+            objetos.append((self._profundidad(5.2, 0.0, 0.3),
+                            lambda: self._dibujar_terraza(painter, cx, cy, escala, activo, luz_no_esencial)))
+            objetos.append((self._profundidad(2.55, -4.75, 0.3),
+                            lambda: self._dibujar_contenedor_s06(painter, cx, cy, escala, activo)))
+
+            # Mobiliario y equipos interiores
+            objetos.append((self._profundidad(-1.85, -1.65, 0.4),
+                            lambda: self._dibujar_barra(painter, cx, cy, escala, activo, luz_no_esencial)))
+            objetos.append((self._profundidad(-2.65, -2.55, 0.8),
+                            lambda: self._dibujar_boton_sos(painter, cx, cy, escala, activo)))
+            objetos.append((self._profundidad(-3.25, -0.65, 0.8),
+                            lambda: self._dibujar_cuadro_consumo(painter, cx, cy, escala, activo)))
+            objetos.append((self._profundidad(-0.20, -3.55, 0.9),
+                            lambda: self._dibujar_maquinas(painter, cx, cy, escala, activo, luz_no_esencial)))
+            objetos.append((self._profundidad(1.55, -2.90, 1.1),
+                            lambda: self._dibujar_climatizacion(painter, cx, cy, escala, activo, clima_on, temp_obj)))
+            objetos.append((self._profundidad(-0.45, 0.15, 0.3),
+                            lambda: self._dibujar_mesas(painter, cx, cy, escala, activo, luz_no_esencial)))
+            objetos.append((self._profundidad(-0.20, 3.65, 0.3),
+                            lambda: self._dibujar_entrada_aforo(painter, cx, cy, escala, activo)))
+            objetos.append((self._profundidad(0.10, -2.30, 1.5),
+                            lambda: self._dibujar_sensores_aire(painter, cx, cy, escala, activo)))
+            objetos.append((self._profundidad(-1.75, -1.25, 1.65),
+                            lambda: self._dibujar_iluminacion(painter, cx, cy, escala, activo, luz_no_esencial)))
+
+            objetos.sort(key=lambda item: item[0])
+            for _, fn_dibujar in objetos:
+                fn_dibujar()
+        finally:
+            self._marco = previo
+
+    # ---- Edificios de relleno de la calle ----
+    def _info_arista(self, p1, p2):
+        """Longitud, tangente, normal exterior, visibilidad y sombreado de una arista."""
+        dx, dy = p2[0] - p1[0], p2[1] - p1[1]
+        largo = math.hypot(dx, dy) or 1.0
+        ux, uy = dx / largo, dy / largo
+        nx, ny = uy, -ux
+        rad = math.radians(self.angulo_camara)
+        vx = nx * math.cos(rad) - ny * math.sin(rad)
+        vy = nx * math.sin(rad) + ny * math.cos(rad)
+        sombra = 0.68 + 0.16 * max(-1.0, min(1.0, vx - vy))
+        return largo, (ux, uy), (nx, ny), (vx + vy) > -0.15, sombra
+
+    def _dibujar_edificio_relleno(self, painter, cx, cy, escala, edif, activo):
+        x0, x1, y0, y1 = edif["rect"]
+        poly = self._recortar_poligono(
+            self._rect_2d(x0, x1, y0, y1), self._hexagono_2d(RADIO_EDIFICIOS, rot_deg=30.0)
+        )
+        if len(poly) < 3:
+            return
+        alt = edif["altura"]
+        color = edif["color"]
+        elem_id = edif["id"]
+        resaltar = activo == elem_id
+        n = len(poly)
+        centro = (sum(p[0] for p in poly) / n, sum(p[1] for p in poly) / n)
+
+        # En los bares, la arista que mira a la carretera lleva puerta y toldo.
+        puerta_idx = None
+        if edif["estilo"] == "bar":
+            objetivo = 1.0 if centro[0] < CARRETERA_EJE_X else -1.0
+            mejor = 0.9
+            for i in range(n):
+                largo, _, nrm, _, _ = self._info_arista(poly[i], poly[(i + 1) % n])
+                if largo > 1.6 and nrm[0] * objetivo > mejor:
+                    mejor, puerta_idx = nrm[0] * objetivo, i
+
+        toldo = None
+        puerta_visible = False
+        if puerta_idx is not None:
+            p1, p2 = poly[puerta_idx], poly[(puerta_idx + 1) % n]
+            largo, u, nrm, puerta_visible, _ = self._info_arista(p1, p2)
+            mx, my = (p1[0] + p2[0]) * 0.5, (p1[1] + p2[1]) * 0.5
+            a = (mx - u[0] * 0.75, my - u[1] * 0.75)
+            b = (mx + u[0] * 0.75, my + u[1] * 0.75)
+            toldo = [a, (a[0] + nrm[0] * 0.5, a[1] + nrm[1] * 0.5),
+                     (b[0] + nrm[0] * 0.5, b[1] + nrm[1] * 0.5), b]
+
+        def dibujar_toldo():
+            self._dibujar_prisma(
+                painter, cx, cy, escala, toldo, 0.98, 1.08,
+                edif["toldo"], color_borde="#131F38",
+                elem_id=elem_id, resaltar=resaltar,
+            )
+
+        if toldo is not None and not puerta_visible:
+            dibujar_toldo()  # queda detrás del edificio: se dibuja antes
+
+        self._dibujar_prisma(
+            painter, cx, cy, escala, poly, 0.0, alt,
+            color, color_borde="#24365B",
+            elem_id=elem_id, resaltar=resaltar,
+        )
+        # Cornisa del tejado
+        cornisa = []
+        for px, py in poly:
+            d = math.hypot(px - centro[0], py - centro[1]) or 1.0
+            cornisa.append((centro[0] + (px - centro[0]) * (1 + 0.14 / d),
+                            centro[1] + (py - centro[1]) * (1 + 0.14 / d)))
+        self._dibujar_prisma(
+            painter, cx, cy, escala, cornisa, alt, alt + 0.10,
+            QColor(color).lighter(125).name(), color_borde="#24365B",
+            elem_id=elem_id, resaltar=resaltar,
+        )
+        if edif["estilo"] == "residencial":
+            caseta = self._caja_2d(centro[0], centro[1], 0.9, 0.7)
+            self._dibujar_prisma(
+                painter, cx, cy, escala, caseta, alt + 0.10, alt + 0.45,
+                "#5B6B91", color_borde="#24365B",
+                elem_id=elem_id, resaltar=resaltar,
+            )
+
+        self._dibujar_ventanas(painter, cx, cy, escala, poly, alt, edif["estilo"], puerta_idx)
+
+        if toldo is not None and puerta_visible:
+            p1, p2 = poly[puerta_idx], poly[(puerta_idx + 1) % n]
+            _, u, nrm, _, _ = self._info_arista(p1, p2)
+            mx, my = (p1[0] + p2[0]) * 0.5 + nrm[0] * 0.01, (p1[1] + p2[1]) * 0.5 + nrm[1] * 0.01
+            painter.setPen(QPen(QColor("#0E1830"), 0.8))
+            painter.setBrush(QBrush(QColor("#101A30")))
+            painter.drawPolygon(self._poligono(
+                [(mx - u[0] * 0.4, my - u[1] * 0.4, 0.0), (mx + u[0] * 0.4, my + u[1] * 0.4, 0.0),
+                 (mx + u[0] * 0.4, my + u[1] * 0.4, 0.95), (mx - u[0] * 0.4, my - u[1] * 0.4, 0.95)],
+                cx, cy, escala,
+            ))
+            dibujar_toldo()
+
+    def _dibujar_ventanas(self, painter, cx, cy, escala, poly, alt, estilo, puerta_idx):
+        """Ventanas planas sobre las fachadas visibles (algunas encendidas, otras apagadas)."""
+        n = len(poly)
+        for i in range(n):
+            p1, p2 = poly[i], poly[(i + 1) % n]
+            largo, u, nrm, visible, _ = self._info_arista(p1, p2)
+            if not visible or largo < 1.0:
+                continue
+            columnas = max(1, int((largo - 0.4) // 1.0))
+            paso = largo / columnas
+            if estilo == "bar":
+                franjas = [(0.62, 1.15)]
+            else:
+                franjas = [(0.45 + 0.8 * r, 0.87 + 0.8 * r) for r in range(int((alt - 0.45) // 0.8))]
+            for c in range(columnas):
+                s0, s1 = paso * c + paso * 0.22, paso * (c + 1) - paso * 0.22
+                if i == puerta_idx and abs((s0 + s1) * 0.5 - largo * 0.5) < 0.9:
+                    continue
+                for r, (za, zb) in enumerate(franjas):
+                    encendida = (i * 5 + c * 3 + r * 7) % 4 != 0
+                    painter.setPen(QPen(QColor("#0E1830"), 0.8))
+                    painter.setBrush(QBrush(QColor("#F2D27A" if encendida else "#16213D")))
+                    ax, ay = p1[0] + u[0] * s0 + nrm[0] * 0.012, p1[1] + u[1] * s0 + nrm[1] * 0.012
+                    bx, by = p1[0] + u[0] * s1 + nrm[0] * 0.012, p1[1] + u[1] * s1 + nrm[1] * 0.012
+                    painter.drawPolygon(self._poligono(
+                        [(ax, ay, za), (bx, by, za), (bx, by, zb), (ax, ay, zb)], cx, cy, escala
+                    ))
+
     def _dibujar_rejilla_fondo(self, painter, cx, cy, escala):
         painter.setPen(QPen(QColor(36, 54, 91, 90), 1.0))
-        for g in range(-7, 8):
-            p1 = self._proyectar(g, -7, -0.58, cx, cy, escala)
-            p2 = self._proyectar(g, 7, -0.58, cx, cy, escala)
+        for g in range(-15, 16):
+            p1 = self._proyectar(g, -15, -0.58, cx, cy, escala)
+            p2 = self._proyectar(g, 15, -0.58, cx, cy, escala)
             painter.drawLine(p1, p2)
-            p3 = self._proyectar(-7, g, -0.58, cx, cy, escala)
-            p4 = self._proyectar(7, g, -0.58, cx, cy, escala)
+            p3 = self._proyectar(-15, g, -0.58, cx, cy, escala)
+            p4 = self._proyectar(15, g, -0.58, cx, cy, escala)
             painter.drawLine(p3, p4)
 
-    def _dibujar_baldosas_hexagonales(self, painter, cx, cy, escala):
+    def _dibujar_baldosas(self, painter, cx, cy, escala):
+        """Rejilla de baldosas sobre el suelo cuadrado del bar."""
         painter.setPen(QPen(QColor(78, 120, 185, 45), 1.0))
-        for r in (1.4, 2.8, 3.9):
-            pts = self._hexagono_2d(r, rot_deg=30.0)
-            poly = self._poligono([(x, y, 0.01) for x, y in pts], cx, cy, escala)
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawPolygon(poly)
+        h = SEMILADO_BAR
+        for g in (-2.05, 0.0, 2.05):
+            painter.drawLine(self._proyectar(g, -h, 0.06, cx, cy, escala),
+                             self._proyectar(g, h, 0.06, cx, cy, escala))
+            painter.drawLine(self._proyectar(-h, g, 0.06, cx, cy, escala),
+                             self._proyectar(h, g, 0.06, cx, cy, escala))
 
     def _dibujar_segmento_pared(self, painter, cx, cy, escala, suelo_hex, idx, es_trasera, activo):
         x1, y1 = suelo_hex[idx]
-        x2, y2 = suelo_hex[(idx + 1) % 6]
+        x2, y2 = suelo_hex[(idx + 1) % len(suelo_hex)]
         dx, dy = x2 - x1, y2 - y1
         largo = math.hypot(dx, dy) or 1.0
         # Vector hacia el interior para dar grosor a la pared
@@ -502,8 +854,8 @@ class MaquetaBarWidget(QWidget):
             painter, cx, cy, escala, base, 0.0, altura,
             color,
             color_borde="#42619C",
-            elem_id="estructura_hexagonal",
-            resaltar=(activo == "estructura_hexagonal"),
+            elem_id="estructura_bar",
+            resaltar=(activo == "estructura_bar"),
         )
 
     def _dibujar_barra(self, painter, cx, cy, escala, activo, luz_no_esencial):
@@ -752,8 +1104,8 @@ class MaquetaBarWidget(QWidget):
 
     def _dibujar_terraza(self, painter, cx, cy, escala, activo, luz_no_esencial):
         resaltar = activo == "terraza_exterior"
-        # Plataforma exterior adosada al ras de la arista este (x = 3.98..6.18, y = -1.60..1.60)
-        tarima = self._caja_2d(5.08, 0.0, 2.20, 3.10)
+        # Plataforma exterior adosada al ras de la pared este (x = 4.10..6.30, y = -1.60..1.60)
+        tarima = self._caja_2d(5.20, 0.0, 2.20, 3.10)
         color_tarima = "#6E4F33" if self.terraza_abierta else "#2D394F"
         self._dibujar_prisma(
             painter, cx, cy, escala, tarima, -0.10, 0.03,
@@ -762,9 +1114,9 @@ class MaquetaBarWidget(QWidget):
         )
         # Barandilla perimetral de terraza
         for bx, by, bw, bh in (
-            (6.13, 0.0, 0.10, 3.05),
-            (5.08, -1.50, 2.15, 0.10),
-            (5.08, 1.50, 2.15, 0.10),
+            (6.25, 0.0, 0.10, 3.05),
+            (5.20, -1.50, 2.15, 0.10),
+            (5.20, 1.50, 2.15, 0.10),
         ):
             bar = self._caja_2d(bx, by, bw, bh)
             self._dibujar_prisma(
@@ -775,7 +1127,7 @@ class MaquetaBarWidget(QWidget):
             )
         # Mesas de terraza + sombrilla si está abierta
         for ty in (-0.75, 0.75):
-            mesa = self._caja_2d(5.10, ty, 0.58, 0.58)
+            mesa = self._caja_2d(5.22, ty, 0.58, 0.58)
             self._dibujar_prisma(
                 painter, cx, cy, escala, mesa, 0.03, 0.40,
                 "#B6844E" if self.terraza_abierta else "#4F5A70",
@@ -783,13 +1135,13 @@ class MaquetaBarWidget(QWidget):
                 elem_id="terraza_exterior", resaltar=resaltar,
             )
         if self.terraza_abierta:
-            mastil = self._caja_2d(5.10, 0.0, 0.10, 0.10)
+            mastil = self._caja_2d(5.22, 0.0, 0.10, 0.10)
             self._dibujar_prisma(
                 painter, cx, cy, escala, mastil, 0.03, 1.12,
                 "#CBD5E1", color_borde="#24365B",
                 elem_id="terraza_exterior", resaltar=resaltar,
             )
-            sombrilla = self._caja_2d(5.10, 0.0, 1.32, 1.32)
+            sombrilla = self._caja_2d(5.22, 0.0, 1.32, 1.32)
             self._dibujar_prisma(
                 painter, cx, cy, escala, sombrilla, 1.12, 1.22,
                 "#dca135" if luz_no_esencial else "#8F6A29",
@@ -797,26 +1149,26 @@ class MaquetaBarWidget(QWidget):
                 elem_id="terraza_exterior", resaltar=resaltar,
             )
         estado_t = "Abierta" if self.terraza_abierta else "Cerrada"
-        self._dibujar_etiqueta_3d(painter, cx, cy, escala, 5.10, 0.0, 1.48, f"S05 Terraza ({estado_t})")
+        self._dibujar_etiqueta_3d(painter, cx, cy, escala, 5.22, 0.0, 1.48, f"S05 Terraza ({estado_t})")
 
     def _dibujar_contenedor_s06(self, painter, cx, cy, escala, activo):
         resaltar = activo == "contenedor_residuos"
-        cont = self._caja_2d(2.55, -3.95, 0.74, 0.70)
+        cont = self._caja_2d(2.55, -4.75, 0.74, 0.70)
         self._dibujar_prisma(
             painter, cx, cy, escala, cont, -0.10, 0.62,
             "#3FB68B", color_borde="#1C4E3C",
             elem_id="contenedor_residuos", resaltar=resaltar,
         )
-        tapa = self._caja_2d(2.55, -3.95, 0.80, 0.76)
+        tapa = self._caja_2d(2.55, -4.75, 0.80, 0.76)
         self._dibujar_prisma(
             painter, cx, cy, escala, tapa, 0.62, 0.72,
             "#2D8C6A", color_borde="#1C4E3C",
             elem_id="contenedor_residuos", resaltar=resaltar,
         )
-        self._dibujar_etiqueta_3d(painter, cx, cy, escala, 2.55, -3.95, 0.96, "S06 Contenedor")
+        self._dibujar_etiqueta_3d(painter, cx, cy, escala, 2.55, -4.75, 0.96, "S06 Contenedor")
 
-    def _dibujar_etiqueta_3d(self, painter, cx, cy, escala, x, y, z, texto):
-        if not self.mostrar_etiquetas:
+    def _dibujar_etiqueta_3d(self, painter, cx, cy, escala, x, y, z, texto, forzar=False, destacada=False):
+        if not self.mostrar_etiquetas and not forzar:
             return
         p = self._proyectar(x, y, z, cx, cy, escala)
         font = QFont("Segoe UI", 8, QFont.Weight.DemiBold)
@@ -825,10 +1177,10 @@ class MaquetaBarWidget(QWidget):
         tw = fm.horizontalAdvance(texto) + 12
         th = fm.height() + 4
         rect = QRectF(p.x() - tw * 0.5, p.y() - th * 0.5, tw, th)
-        painter.setPen(QPen(QColor("#24365B"), 1.0))
+        painter.setPen(QPen(QColor("#dca135" if destacada else "#24365B"), 1.6 if destacada else 1.0))
         painter.setBrush(QBrush(QColor(11, 20, 38, 210)))
         painter.drawRoundedRect(rect, 5.0, 5.0)
-        painter.setPen(QColor("#E8EDF5"))
+        painter.setPen(QColor("#dca135" if destacada else "#E8EDF5"))
         painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, texto)
 
     def _dibujar_cabecera_lienzo(self, painter, luz_no_esencial, clima_on, temp_obj):
@@ -836,7 +1188,7 @@ class MaquetaBarWidget(QWidget):
         estado_luz = "Encendida" if luz_no_esencial else "Apagada"
         estado_clima = f"{temp_obj:.1f} °C" if clima_on else "Apagada"
         info = (
-            f"Vista 2.5D Isométrica  ·  Arrastra para rotar ({self.angulo_camara:.0f}°)  ·  "
+            f"Calle 2.5D Isométrica  ·  Arrastra para rotar ({self.angulo_camara:.0f}°)  ·  Rueda: zoom  ·  "
             f"Luz no esencial: {estado_luz}  ·  Clima: {estado_clima}"
         )
         painter.setPen(QColor("#8D9BB8"))
@@ -933,6 +1285,14 @@ class MaquetaBarWidget(QWidget):
         if event.button() == Qt.MouseButton.LeftButton:
             self._arrastrando = False
 
+    def wheelEvent(self, event):
+        paso = event.angleDelta().y()
+        if paso:
+            self.set_zoom(self.zoom * (1.12 if paso > 0 else 1.0 / 1.12))
+            if callable(self.on_zoom_cambiado):
+                self.on_zoom_cambiado(self.zoom)
+        event.accept()
+
     def leaveEvent(self, event):
         self._hover_id = None
         self.setCursor(Qt.CursorShape.ArrowCursor)
@@ -947,7 +1307,7 @@ class VentanaMaquetaBar(QWidget):
         super().__init__()
         self.sistema = sistema
         ctrl = sistema.control_energetico if sistema is not None else control_energetico
-        self.setWindowTitle("El Bar de Moe · Maqueta Hexagonal 2.5D Interactiva")
+        self.setWindowTitle("El Bar de Moe · Calle en Maqueta Hexagonal 2.5D Interactiva")
         self.resize(1240, 720)
 
         layout_raiz = QHBoxLayout(self)
@@ -968,13 +1328,14 @@ class VentanaMaquetaBar(QWidget):
         v_panel.setContentsMargins(16, 16, 16, 16)
         v_panel.setSpacing(10)
 
-        lbl_titulo = QLabel("Maqueta Hexagonal 2.5D")
+        lbl_titulo = QLabel("Maqueta de la Calle 2.5D")
         lbl_titulo.setObjectName("lblAvisoTitulo")
         v_panel.addWidget(lbl_titulo)
 
         lbl_sub = QLabel(
-            "Pasa el ratón por cualquier elemento del bar para ver qué es "
-            "y qué hace. Arrastra el plano para rotarlo."
+            "Calle hexagonal con el Bar de Moe y sus vecinos. Pasa el ratón por "
+            "cualquier elemento para ver qué es y qué hace. Arrastra para rotar "
+            "y usa la rueda para acercar."
         )
         lbl_sub.setObjectName("lblUltimoAviso")
         lbl_sub.setWordWrap(True)
@@ -1020,6 +1381,10 @@ class VentanaMaquetaBar(QWidget):
         self.sldRotacion.valueChanged.connect(self._cambiar_rotacion)
         v_panel.addWidget(self.sldRotacion)
 
+        self.btnFoco = QPushButton("Enfocar el Bar de Moe")
+        self.btnFoco.clicked.connect(self._alternar_foco)
+        v_panel.addWidget(self.btnFoco)
+
         btn_reset = QPushButton("Restablecer vista")
         btn_reset.clicked.connect(self._restablecer_vista)
         v_panel.addWidget(btn_reset)
@@ -1047,7 +1412,7 @@ class VentanaMaquetaBar(QWidget):
         v_ficha.addWidget(self.lblFichaTipo)
 
         self.lblFichaResumen = QLabel(
-            "Incluye los 11 sensores (S01-S11), circuitos de iluminación "
+            "El Bar de Moe incluye los 11 sensores (S01-S11), circuitos de iluminación "
             "esencial/no esencial, climatización y terraza exterior."
         )
         self.lblFichaResumen.setWordWrap(True)
@@ -1123,15 +1488,21 @@ class VentanaMaquetaBar(QWidget):
         self.sldRotacion.blockSignals(False)
         self.lblRotacion.setText(f"Ángulo de vista: {valor}°")
 
+    def _alternar_foco(self):
+        enfocar = not self.maqueta.enfocar_bar
+        self.maqueta.set_enfocar_bar(enfocar)
+        self.btnFoco.setText("Ver la calle completa" if enfocar else "Enfocar el Bar de Moe")
+
     def _restablecer_vista(self):
-        self.sldRotacion.setValue(24)
+        self.maqueta.restablecer_vista()
+        self.btnFoco.setText("Enfocar el Bar de Moe")
 
     def _actualizar_ficha(self, elem_id):
         if not elem_id or elem_id not in ELEMENTOS_MAQUETA:
             self.lblFichaTitulo.setText("Elemento seleccionado")
             self.lblFichaTipo.setText("Pasa el cursor sobre la maqueta")
             self.lblFichaResumen.setText(
-                "Incluye los 11 sensores (S01-S11), circuitos de iluminación "
+                "El Bar de Moe incluye los 11 sensores (S01-S11), circuitos de iluminación "
                 "esencial/no esencial, climatización y terraza exterior."
             )
             self.lblFichaEstado.setText("Estado: Listo")

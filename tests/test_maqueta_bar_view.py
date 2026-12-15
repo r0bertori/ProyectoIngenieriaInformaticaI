@@ -13,7 +13,11 @@ if str(SRC_DIR) not in sys.path:
 
 from PyQt6.QtWidgets import QApplication
 
-from view.maqueta_bar_view import ELEMENTOS_MAQUETA, VentanaMaquetaBar
+from view.maqueta_bar_view import (
+    EDIFICIOS_RELLENO,
+    ELEMENTOS_MAQUETA,
+    VentanaMaquetaBar,
+)
 
 
 class TestMaquetaBarView(unittest.TestCase):
@@ -58,6 +62,36 @@ class TestMaquetaBarView(unittest.TestCase):
         ventana.maqueta.set_aforo(62)
         ventana.maqueta.set_angulo_camara(115)
         self.assertFalse(ventana.grab().isNull())
+
+    def test_calle_con_vecinos_y_bar_cuadrado(self):
+        ventana = VentanaMaquetaBar()
+        ventana.grab()
+
+        # Dos edificios en una acera y dos bares de relleno junto al Bar de Moe.
+        tipos = [e["id"] for e in EDIFICIOS_RELLENO]
+        self.assertEqual(tipos.count("edificio_relleno"), 2)
+        self.assertEqual(tipos.count("bar_relleno"), 2)
+
+        ids = {elem_id for elem_id, _ in ventana.maqueta._hitboxes}
+        self.assertTrue({"maqueta_calle", "estructura_bar", "edificio_relleno", "bar_relleno"} <= ids)
+
+        # El Bar de Moe dibuja su propia estructura dentro de la calle hexagonal.
+        caras_suelo = [
+            poly for elem_id, poly in ventana.maqueta._hitboxes if elem_id == "estructura_bar"
+        ]
+        self.assertTrue(caras_suelo)
+
+    def test_zoom_y_enfoque_del_bar(self):
+        ventana = VentanaMaquetaBar()
+        ventana.maqueta.set_zoom(10.0)
+        self.assertLessEqual(ventana.maqueta.zoom, 3.2)
+        ventana.maqueta.set_enfocar_bar(True)
+        for grados in (0, 90, 180, 270):
+            ventana.maqueta.set_angulo_camara(grados)
+            self.assertFalse(ventana.grab().isNull())
+        ventana._restablecer_vista()
+        self.assertFalse(ventana.maqueta.enfocar_bar)
+        self.assertEqual(ventana.maqueta.zoom, 1.0)
 
 
 if __name__ == "__main__":
